@@ -185,6 +185,30 @@ def test_pdf_scopes():
     assert boss.get("/reports/pdf?month=2026-10&user_id=%d" % IDS["user"]).status_code == 200
 
 
+def test_pdf_and_filters_accept_empty_selects():
+    """Forma šalje prazne vrijednosti za "Svi"/"Sve" (user_id=&org_id=) - ne smije javiti grešku."""
+    with session_scope() as s:
+        if not s.query(User).filter_by(email="np-admin@test.hr").first():
+            s.add(User(email="np-admin@test.hr", password_hash=hash_password(PW), is_admin=True))
+    adm = login("np-admin@test.hr")
+    r = adm.get("/reports/pdf?month=2026-10&org_id=%d&user_id=" % IDS["o1"])
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")
+    assert adm.get("/reports/pdf?month=2026-10&org_id=&user_id=").status_code == 200
+    assert adm.get("/sessions?user_id=&card_id=&date_from=&date_to=").status_code == 200
+    assert adm.get("/sessions.csv?user_id=&card_id=").status_code == 200
+    boss = login("np-boss@test.hr")
+    assert boss.get("/reports/pdf?month=2026-10&user_id=").status_code == 200
+
+
+def test_pdf_card_column_shows_full_card_number():
+    from types import SimpleNamespace as NS
+    from csms.web import card_text
+    assert card_text(NS(card=NS(app_token=False, uid="X", label="Auto"), id_tag="04A1B2C3D4E5F6A7B8C9")) \
+        == "04A1B2C3D4E5F6A7B8C9"
+    assert card_text(NS(card=NS(app_token=True, uid="APP1", label="Mob"), id_tag="APP1")) == "Aplikacija"
+    assert card_text(NS(card=None, id_tag="")) == "—"
+
+
 def test_pdf_content_has_rows_in_local_month():
     from csms.pdf_report import Row, Statement, build
     from fpdf import FPDF

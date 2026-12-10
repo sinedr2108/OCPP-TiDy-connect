@@ -147,6 +147,14 @@ def utc_from(v: str | None):
     return local_to_utc(d) if d else None
 
 
+def opt_int(v: str | int | None) -> int | None:
+    """Prazna vrijednost iz forme ("Svi"/"Sve") = bez filtra; inače cijeli broj."""
+    try:
+        return int(v) if v not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_date(v: str | None):
     try:
         return datetime.strptime(v, "%Y-%m-%d") if v else None
@@ -366,8 +374,9 @@ async def reports(request: Request, user: User = Depends(current_user), date_fro
 
 
 @app.get("/sessions", response_class=HTMLResponse)
-async def sessions(request: Request, user: User = Depends(current_user), user_id: int | None = None,
-                   card_id: int | None = None, date_from: str = "", date_to: str = ""):
+async def sessions(request: Request, user: User = Depends(current_user), user_id: str = "",
+                   card_id: str = "", date_from: str = "", date_to: str = ""):
+    user_id, card_id = opt_int(user_id), opt_int(card_id)
     with session_scope() as s:
         rows = (tx_query(s, user, user_id, card_id, utc_from(date_from), parse_date(date_to))
                 .order_by(Transaction.started_at.desc()).limit(500).all())
@@ -384,8 +393,9 @@ async def sessions(request: Request, user: User = Depends(current_user), user_id
 
 
 @app.get("/sessions.csv")
-async def sessions_csv(user: User = Depends(current_user), user_id: int | None = None,
-                       card_id: int | None = None, date_from: str = "", date_to: str = ""):
+async def sessions_csv(user: User = Depends(current_user), user_id: str = "",
+                       card_id: str = "", date_from: str = "", date_to: str = ""):
+    user_id, card_id = opt_int(user_id), opt_int(card_id)
     buf = io.StringIO()
     w = csv.writer(buf, delimiter=";")
     w.writerow(["ID", "Punionica", "Konektor", "Organizacija", "Korisnik", "Kartica", "Početak",
@@ -413,12 +423,20 @@ def parse_month(v: str) -> tuple[int, int]:
         return current_month()
 
 
+def card_text(t: Transaction) -> str:
+    """Kartica u obračunu: uvijek broj kartice (idTag); start iz aplikacije = "Aplikacija"."""
+    if t.card and t.card.app_token:
+        return "Aplikacija"
+    return t.id_tag or (t.card.uid if t.card else "") or "—"
+
+
 @app.get("/reports/pdf")
-async def report_pdf(user: User = Depends(current_user), month: str = "", org_id: int | None = None,
-                     user_id: int | None = None):
+async def report_pdf(user: User = Depends(current_user), month: str = "", org_id: str = "",
+                     user_id: str = ""):
     """Obračun za mjesec: korisnik dobiva svoj, admin organizacije svoju organizaciju (ili člana),
     administrator platforme bilo koju organizaciju, korisnika ili sve."""
     from .pdf_report import Row, Statement, build
+    org_id, user_id = opt_int(org_id), opt_int(user_id)
     y, m = parse_month(month)
     start, end = month_bounds(y, m)
     with session_scope() as s:
@@ -433,6 +451,8 @@ async def report_pdf(user: User = Depends(current_user), month: str = "", org_id
         if user_id:
             u = get_or_404(s, User, user_id)
             q = q.filter(Transaction.user_id == user_id)
+            if org_id:  # korisnik unutar odabrane organizacije: samo punjenja obračunata toj organizaciji
+                q = q.filter(Transaction.organization_id == org_id)
             title, subtitle = u.name or u.email, u.email
         elif org_id:
             o = get_or_404(s, Organization, org_id)
@@ -442,7 +462,7 @@ async def report_pdf(user: User = Depends(current_user), month: str = "", org_id
             title, subtitle = "Sve organizacije", ""
         rows = [Row(t.started_at, t.station.name or t.station.charge_point_id,
                     (t.user.name or t.user.email) if t.user else "—",
-                    (t.card.label if t.card and t.card.app_token else t.id_tag) or "—",
+                    card_text(t),
                     t.energy_kwh, t.price_per_kwh, t.cost_eur) for t in q]
     pdf = build(Statement(title, subtitle, y, m, rows))
     fname = f"obracun-{y}-{m:02d}.pdf"
