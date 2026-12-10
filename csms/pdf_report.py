@@ -69,7 +69,8 @@ class _PDF(FPDF):
 
 
 def _table(pdf: _PDF, headers: list[str], widths: list[float], rows: list[list], right: set[int],
-           bold_last: bool = False):
+           bold_last: bool = False, keep: set[int] = frozenset()):
+    """keep = stupci koji se nikad ne skraćuju (npr. broj kartice): tekst se smanji da stane."""
     pdf.set_font(pdf.family, "B", 8.5)
     pdf.set_fill_color(231, 245, 239)
     for h, w, i in zip(headers, widths, range(len(headers))):
@@ -81,9 +82,15 @@ def _table(pdf: _PDF, headers: list[str], widths: list[float], rows: list[list],
             pdf.set_font(pdf.family, "B", 8.5)
         for v, w, i in zip(r, widths, range(len(r))):
             text = pdf.t(v)
-            while pdf.get_string_width(text) > w - 1.5 and len(text) > 3:
-                text = text[:-2] + "…" if pdf.unicode else text[:-2] + "."
+            size = pdf.font_size_pt
+            if i in keep:
+                while pdf.get_string_width(text) > w - 1.5 and pdf.font_size_pt > 5:
+                    pdf.set_font_size(pdf.font_size_pt - 0.5)
+            else:
+                while pdf.get_string_width(text) > w - 1.5 and len(text) > 3:
+                    text = text[:-2] + "…" if pdf.unicode else text[:-2] + "."
             pdf.cell(w, 6, text, border="B", align="R" if i in right else "L")
+            pdf.set_font_size(size)
         pdf.ln()
     pdf.ln(4)
 
@@ -159,7 +166,7 @@ def build(st: Statement) -> bytes:
             for r in sorted(st.rows, key=lambda r: r.started_at)]
     rows.append(["Ukupno", "", "", "", _num(kwh), "", _num(eur)])
     _table(pdf, ["Početak", "Punionica", "Korisnik", "Kartica", "kWh", "€/kWh", "EUR"],
-           [24, 40, 42, 26, 17, 17, 20], rows, {4, 5, 6}, bold_last=True)
+           [23, 36, 37, 38, 17, 16, 19], rows, {4, 5, 6}, bold_last=True, keep={3})
     pdf.set_font(pdf.family, "", 7.5)
     pdf.set_text_color(102, 112, 133)
     pdf.multi_cell(0, 4, pdf.t("Vremena su po lokalnom vremenu. Cijena je zaključana na početku svakog punjenja. "
